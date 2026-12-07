@@ -1,0 +1,76 @@
+name: Daily GNSS grid
+
+# Yesterday's adsb.lol archive -> the GNSS interference grid, EASA's FIR list and the FIR outlines,
+# published as release assets: "latest" (always the newest) and "d-YYYY-MM-DD" (kept 30 days).
+# adsb.lol uploads a day some hours after midnight UTC, so the job tries twice; the second try does
+# nothing when the day is already out.
+on:
+  schedule:
+    - cron: "37 6 * * *"
+    - cron: "37 15 * * *"
+  workflow_dispatch:
+    inputs:
+      day:
+        description: "UTC day (YYYY-MM-DD), empty for yesterday"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  grid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Which day
+        id: day
+        run: |
+          D="${{ inputs.day }}"
+          [ -n "$D" ] || D=$(date -u -d yesterday +%F)
+          echo "day=$D" >> "$GITHUB_OUTPUT"
+          if gh release view "d-$D" >/dev/null 2>&1 && [ -z "${{ inputs.day }}" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"; echo "d-$D is already published"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.day.outputs.skip != '1'
+        with:
+          python-version: "3.12"
+
+      - name: Compute
+        if: steps.day.outputs.skip != '1'
+        run: |
+          pip install -q -r requirements.txt
+          python -m pytest -q tests
+          mkdir -p prev out
+          gh release download latest -p gnss-latest.json.gz -D prev 2>/dev/null || true
+          python -m gnss.run --day "${{ steps.day.outputs.day }}" --out out --previous prev/gnss-latest.json.gz
+
+      - name: Publish
+        if: steps.day.outputs.skip != '1'
+        run: |
+          D="${{ steps.day.outputs.day }}"
+          NOTE="GNSS interference grid for $D (UTC), from adsb.lol data (ODbL 1.0). See the README for the method and the licences."
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Latest" --notes "Always the newest day. $NOTE" --latest
+          gh release upload latest out/gnss-latest.json.gz --clobber
+          [ -f out/firs.json.gz ] && gh release upload latest out/firs.json.gz --clobber
+          gh release edit latest --notes "Newest day: $D. $NOTE"
+          gh release create "d-$D" "out/gnss-$D.json.gz" --title "$D" --notes "$NOTE" --latest=false 2>/dev/null \
+            || gh release upload "d-$D" "out/gnss-$D.json.gz" --clobber
+
+      - name: Keep 30 days
+        if: steps.day.outputs.skip != '1'
+        run: |
+          CUT=$(date -u -d "30 days ago" +%F)
+          gh release list --limit 200 --json tagName -q '.[].tagName' | grep '^d-' | while read -r T; do
+            [[ "${T#d-}" < "$CUT" ]] && gh release delete "$T" --yes --cleanup-tag || true
+          done
