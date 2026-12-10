@@ -3,7 +3,8 @@ Daily job: one day of adsb.lol history -> GNSS interference grid, EASA's FIR lis
 
     python -m gnss.run --day 2026-12-06 --out out/ [--workers 4] [--tar local.tar] [--previous prev.json.gz]
 
-Writes out/gnss-<day>.json.gz (the day), out/gnss-latest.json.gz (same file) and out/firs.json.gz.
+Writes out/gnss-<day>.json.gz (the day), out/gnss-latest.json.gz (same file), out/firs.json.gz and
+out/routes-<day>.json.gz (the day's typical track of every pair of airports, see routes.py).
 Nothing is written to disk but those: the day's archive (several GB) is read as a stream while it downloads.
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ import sys
 import time
 import urllib.request
 
-from . import easa, firs, grid
+from . import easa, firs, grid, routes
 
 UA = "aviationmasters-gnss-data/1 (+https://github.com/aviationmasters/aviationmasters-gnss-data)"
 API = "https://api.github.com/repos/adsblol/globe_history_{y}/releases/tags/v{y}.{m:02d}.{d:02d}-planes-readsb-{pod}"
@@ -94,10 +95,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--easa-html", help="read the EASA page from a file (tests)")
     ap.add_argument("--firs-geojson", help="read the FIR outlines from a file (tests)")
     ap.add_argument("--min-aircraft", type=int, default=MIN_AIRCRAFT)
+    ap.add_argument("--airports-csv", help="read OurAirports' airports.csv from a file (tests)")
+    ap.add_argument("--no-routes", action="store_true", help="skip the typical routes")
     a = ap.parse_args(argv)
     day = dt.date.fromisoformat(a.day) if a.day else dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)
     os.makedirs(a.out, exist_ok=True)
     t0 = time.time()
+
+    if not a.no_routes:
+        try:
+            n = routes.load_airports(open(a.airports_csv).read() if a.airports_csv else fetch_text(routes.AIRPORTS_URL))
+            print(f"[routes] {n:,} airports")
+        except Exception as err:  # the grid goes out anyway
+            print(f"[routes] no airports, no routes today: {err}", file=sys.stderr)
 
     if a.tar:
         src, pod = open(a.tar, "rb"), "local"
@@ -147,6 +157,14 @@ def main(argv: list[str] | None = None) -> int:
             f.write(gzip.compress(json.dumps(fdoc, separators=(",", ":")).encode(), 9))
     except Exception as err:
         print(f"[firs] not rebuilt: {err}", file=sys.stderr)
+
+    if routes.AIRPORTS:
+        rdoc = routes.day_doc(day.isoformat(), g.legs, g.flights)
+        rdoc["source"] = doc["source"]
+        rblob = gzip.compress(json.dumps(rdoc, separators=(",", ":")).encode(), 9)
+        with open(os.path.join(a.out, f"routes-{day.isoformat()}.json.gz"), "wb") as f:
+            f.write(rblob)
+        print(f"[routes] {len(rdoc['pairs']):,} pairs, {sum(g.flights.values()):,} whole flights, {len(rblob) / 1e6:.2f} MB")
 
     summary(doc, os.environ.get("GITHUB_STEP_SUMMARY"))
     print(f"[done] {len(blob) / 1e6:.2f} MB in {time.time() - t0:.0f} s")

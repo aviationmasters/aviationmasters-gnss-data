@@ -1,9 +1,10 @@
 name: Daily GNSS grid
 
-# Yesterday's adsb.lol archive -> the GNSS interference grid, EASA's FIR list and the FIR outlines,
-# published as release assets: "latest" (always the newest) and "d-YYYY-MM-DD" (kept 30 days).
-# adsb.lol uploads a day some hours after midnight UTC, so the job tries twice; the second try does
-# nothing when the day is already out.
+# Yesterday's adsb.lol archive -> the GNSS interference grid, EASA's FIR list, the FIR outlines and the day's typical
+# routes, published as release assets: "latest" (always the newest grid) and "d-YYYY-MM-DD" (kept 30 days). Then the
+# typical routes of the last 30 days are rebuilt and pushed to the branch "routes" (one small file per departure).
+# adsb.lol uploads a day some hours after midnight UTC, so the job tries twice; the second try does nothing when the
+# day is already out.
 on:
   schedule:
     - cron: "37 6 * * *"
@@ -11,8 +12,12 @@ on:
   workflow_dispatch:
     inputs:
       day:
-        description: "UTC day (YYYY-MM-DD), empty for yesterday"
+        description: "UTC day (YYYY-MM-DD) or range (YYYY-MM-DD..YYYY-MM-DD), empty for yesterday"
         required: false
+      dry:
+        description: "Compute and print, publish nothing"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -24,21 +29,28 @@ concurrency:
 jobs:
   grid:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
+      DRY: ${{ inputs.dry && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Which day
+      - name: Which days
         id: day
         run: |
-          D="${{ inputs.day }}"
-          [ -n "$D" ] || D=$(date -u -d yesterday +%F)
-          echo "day=$D" >> "$GITHUB_OUTPUT"
-          if gh release view "d-$D" >/dev/null 2>&1 && [ -z "${{ inputs.day }}" ]; then
-            echo "skip=1" >> "$GITHUB_OUTPUT"; echo "d-$D is already published"
+          IN="${{ inputs.day }}"
+          if [ -z "$IN" ]; then
+            D=$(date -u -d yesterday +%F)
+            echo "days=$D" >> "$GITHUB_OUTPUT"
+            if gh release view "d-$D" >/dev/null 2>&1; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "d-$D is already published"; fi
+          elif [[ "$IN" == *..* ]]; then
+            A="${IN%%..*}"; B="${IN##*..}"; DAYS=""
+            for ((i = 0; ; i++)); do D=$(date -u -d "$A + $i day" +%F); [[ "$D" > "$B" ]] && break; DAYS="$DAYS $D"; done
+            echo "days=${DAYS# }" >> "$GITHUB_OUTPUT"
+          else
+            echo "days=$IN" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/setup-python@v5
@@ -46,29 +58,63 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Compute
+      - name: Compute and publish each day
         if: steps.day.outputs.skip != '1'
         run: |
           pip install -q -r requirements.txt
           python -m pytest -q tests
           mkdir -p prev out
           gh release download latest -p gnss-latest.json.gz -D prev 2>/dev/null || true
-          python -m gnss.run --day "${{ steps.day.outputs.day }}" --out out --previous prev/gnss-latest.json.gz
+          LATEST=$(python -c "import gzip,json,sys;print(json.loads(gzip.decompress(open(sys.argv[1],'rb').read()))['day'])" prev/gnss-latest.json.gz 2>/dev/null || echo "")
+          OK=0; FAIL=0
+          for D in ${{ steps.day.outputs.days }}; do
+            echo "::group::$D"
+            mkdir -p "out/$D"
+            if ! python -m gnss.run --day "$D" --out "out/$D" --previous prev/gnss-latest.json.gz; then
+              echo "::warning::$D could not be computed"; FAIL=$((FAIL + 1)); echo "::endgroup::"; continue
+            fi
+            OK=$((OK + 1))
+            if [ -z "$DRY" ]; then
+              NOTE="GNSS interference grid and typical routes for $D (UTC), from adsb.lol data (ODbL 1.0). See the README for the method and the licences."
+              FILES="out/$D/gnss-$D.json.gz"; [ -f "out/$D/routes-$D.json.gz" ] && FILES="$FILES out/$D/routes-$D.json.gz"
+              gh release create "d-$D" $FILES --title "$D" --notes "$NOTE" --latest=false 2>/dev/null || gh release upload "d-$D" $FILES --clobber
+              # the newest day only: a day computed again later never replaces a newer grid
+              if [ -z "$LATEST" ] || [[ ! "$D" < "$LATEST" ]]; then
+                gh release view latest >/dev/null 2>&1 || gh release create latest --title "Latest" --notes "Always the newest day. $NOTE" --latest
+                gh release upload latest "out/$D/gnss-latest.json.gz" --clobber
+                [ -f "out/$D/firs.json.gz" ] && gh release upload latest "out/$D/firs.json.gz" --clobber
+                gh release edit latest --notes "Newest day: $D. $NOTE"
+                cp "out/$D/gnss-latest.json.gz" prev/gnss-latest.json.gz
+                LATEST="$D"
+              fi
+            fi
+            echo "::endgroup::"
+          done
+          echo "Computed $OK day(s), $FAIL failed"
+          [ "$OK" -gt 0 ]
 
-      - name: Publish
+      - name: Typical routes of the last 30 days
         if: steps.day.outputs.skip != '1'
         run: |
-          D="${{ steps.day.outputs.day }}"
-          NOTE="GNSS interference grid for $D (UTC), from adsb.lol data (ODbL 1.0). See the README for the method and the licences."
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Latest" --notes "Always the newest day. $NOTE" --latest
-          gh release upload latest out/gnss-latest.json.gz --clobber
-          [ -f out/firs.json.gz ] && gh release upload latest out/firs.json.gz --clobber
-          gh release edit latest --notes "Newest day: $D. $NOTE"
-          gh release create "d-$D" "out/gnss-$D.json.gz" --title "$D" --notes "$NOTE" --latest=false 2>/dev/null \
-            || gh release upload "d-$D" "out/gnss-$D.json.gz" --clobber
+          mkdir -p daily site
+          gh release list --limit 100 --json tagName -q '.[].tagName' | grep '^d-' | while read -r T; do
+            gh release download "$T" -p 'routes-*.json.gz' -D daily --clobber 2>/dev/null || true
+          done
+          cp out/*/routes-*.json.gz daily/ 2>/dev/null || true
+          ls daily | head -40
+          python -m gnss.routes_build --days daily --out site --show LPPT-EDDM --show EDDM-LPPT --show LPPT-LPMA --show EGLL-KJFK --show LTFM-LTCG
+          if [ -z "$DRY" ]; then
+            cd site
+            git init -q -b routes
+            git config user.name "github-actions[bot]"
+            git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -qm "Typical routes, built $(date -u +%F)"
+            git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" routes
+          fi
 
       - name: Keep 30 days
-        if: steps.day.outputs.skip != '1'
+        if: steps.day.outputs.skip != '1' && env.DRY == ''
         run: |
           CUT=$(date -u -d "30 days ago" +%F)
           gh release list --limit 200 --json tagName -q '.[].tagName' | grep '^d-' | while read -r T; do
