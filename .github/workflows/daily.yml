@@ -76,7 +76,7 @@ jobs:
             OK=$((OK + 1))
             if [ -z "$DRY" ]; then
               NOTE="GNSS interference grid and typical routes for $D (UTC), from adsb.lol data (ODbL 1.0). See the README for the method and the licences."
-              FILES="out/$D/gnss-$D.json.gz"; [ -f "out/$D/routes-$D.json.gz" ] && FILES="$FILES out/$D/routes-$D.json.gz"
+              FILES="out/$D/gnss-$D.json.gz"; [ -f "out/$D/routes-$D.json.gz" ] && FILES="$FILES out/$D/routes-$D.json.gz"; [ -f "out/$D/flights-$D.json.gz" ] && FILES="$FILES out/$D/flights-$D.json.gz"
               gh release create "d-$D" $FILES --title "$D" --notes "$NOTE" --latest=false 2>/dev/null || gh release upload "d-$D" $FILES --clobber
               # the newest day only: a day computed again later never replaces a newer grid
               if [ -z "$LATEST" ] || [[ ! "$D" < "$LATEST" ]]; then
@@ -111,6 +111,24 @@ jobs:
             git add -A
             git commit -qm "Typical routes, built $(date -u +%F)"
             git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" routes
+          fi
+
+      - name: Airline flights of the last 30 days (Logbook drafts)
+        if: steps.day.outputs.skip != '1'
+        run: |
+          mkdir -p fdaily fsite
+          gh release list --limit 100 --json tagName -q '.[].tagName' | grep '^d-' | while read -r T; do
+            gh release download "$T" -p 'flights-*.json.gz' -D fdaily --clobber 2>/dev/null || true
+          done
+          cp out/*/flights-*.json.gz fdaily/ 2>/dev/null || true
+          if ls fdaily/flights-*.json.gz >/dev/null 2>&1 && python -m gnss.flights_build --days fdaily --out fsite && [ -z "$DRY" ]; then
+            cd fsite
+            git init -q -b flights
+            git config user.name "github-actions[bot]"
+            git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -qm "Airline flights, built $(date -u +%F)"
+            git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" flights
           fi
 
       - name: Keep 30 days

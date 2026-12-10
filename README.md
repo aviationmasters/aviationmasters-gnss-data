@@ -19,6 +19,8 @@ Each release carries gzip-compressed JSON:
 | `gnss-YYYY-MM-DD.json.gz` | One day | release `d-YYYY-MM-DD` (last 30 days) |
 | `routes-YYYY-MM-DD.json.gz` | One day's typical track per pair of airports | release `d-YYYY-MM-DD` (last 30 days) |
 | `r/<DEP>.json` | Typical routes of the last 30 days, one file per departure airport | branch [`routes`](../../tree/routes) |
+| `flights-YYYY-MM-DD.json.gz` | One day's airline flights seen whole (callsign, registration, type, airports, times) | release `d-YYYY-MM-DD` (last 30 days) |
+| `f/<day>/<XY>.json` | The same, one file per day and first two letters of the departure airport | branch [`flights`](../../tree/flights) |
 
 Stable address of the newest day:
 `https://github.com/aviationmasters/aviationmasters-gnss-data/releases/download/latest/gnss-latest.json.gz`
@@ -99,3 +101,13 @@ python -m gnss.run --day 2026-12-06 --out out
 ```
 
 The workflow in `.github/workflows/daily.yml` runs it every day on GitHub Actions.
+
+### Airline flights (`flights-*.json.gz`, branch `flights`)
+
+Each flight seen whole (from the ground, or low near an airport, to the ground at another) with a callsign of an
+airline flight (three letters and a number; aircraft flying under their registration are left out):
+`[callsign, registration, type, departure, arrival, off, on, out, in]`, times in Unix seconds (UTC). `off` is the last
+position on the ground before the climb and `on` the first after landing (or the first and last seen low, when the
+aircraft was not seen on the ground). `out` and `in` are the first and last movement on the ground at 5 kt or more,
+0 when not seen: estimates. The AviationMasters Logbook uses them to fill a pilot's draft flight (registration, type and
+times) for the pilot to check. Code: `gnss/routes.py` (`flights_of`) and `gnss/flights_build.py`.

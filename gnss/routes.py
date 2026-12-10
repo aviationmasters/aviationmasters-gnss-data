@@ -20,6 +20,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import re
 from typing import Iterable
 
 R_NM = 3440.065
@@ -168,11 +169,16 @@ def apart(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> float:
 
 # ---------------------------------------------------------------- legs
 
-def legs_of(doc: dict) -> list[tuple[str, str, list[tuple[float, float]]]]:
-    """The flights seen whole in one readsb trace: (departure, arrival, simplified track)."""
+AIRLINE_CS = re.compile(r"^[A-Z]{3}[0-9][0-9A-Z]{0,4}$")
+TAXI_KT = 5          # on the ground at or above this speed: the aircraft moves (OUT / IN are estimated from it)
+
+
+def _cut(doc: dict) -> list[list[tuple]]:
+    """One readsb trace cut into legs of (t, lat, lon, alt|None on the ground, gs, callsign|None)."""
     trace = doc.get("trace") or ()
-    legs: list[list[tuple[float, float, float | None]]] = []
-    cur: list[tuple[float, float, float | None]] = []
+    base = doc.get("timestamp") if isinstance(doc.get("timestamp"), (int, float)) else 0
+    legs: list[list[tuple]] = []
+    cur: list[tuple] = []
     prev_t, prev_alt = None, None
     for p in trace:
         if not isinstance(p, list) or len(p) < 4:
@@ -182,6 +188,9 @@ def legs_of(doc: dict) -> list[tuple[str, str, list[tuple[float, float]]]]:
             continue
         a = None if alt == "ground" else (float(alt) if isinstance(alt, (int, float)) else -1.0)
         flags = p[6] if len(p) > 6 and isinstance(p[6], int) else 0
+        gs = p[4] if len(p) > 4 and isinstance(p[4], (int, float)) else None
+        det = p[8] if len(p) > 8 and isinstance(p[8], dict) else None
+        cs = det.get("flight").strip().upper() if det and isinstance(det.get("flight"), str) and det.get("flight").strip() else None
         low = lambda x: x is None or (0 <= x < LOW_GAP_FT)  # noqa: E731
         split = bool(flags & NEW_LEG)
         if prev_t is not None and t - prev_t > GAP_S and (low(a) or low(prev_alt)):
@@ -190,15 +199,49 @@ def legs_of(doc: dict) -> list[tuple[str, str, list[tuple[float, float]]]]:
             legs.append(cur)
             cur = []
         if a is None or a >= 0:
-            cur.append((lat, lon, a))
+            cur.append((base + t, lat, lon, a, gs, cs))
         prev_t, prev_alt = t, a
     if cur:
         legs.append(cur)
+    return legs
+
+
+def legs_of(doc: dict) -> list[tuple[str, str, list[tuple[float, float]]]]:
+    """The flights seen whole in one readsb trace: (departure, arrival, simplified track)."""
     out = []
-    for leg in legs:
-        r = _leg(leg)
+    for leg in _cut(doc):
+        r = _leg([(p[1], p[2], p[3]) for p in leg])
         if r:
-            out.append(r)
+            out.append(r[:3])
+    return out
+
+
+def flights_of(doc: dict) -> list[list]:
+    """The airline flights seen whole in one trace, for the Logbook (2026-12-10):
+    [callsign, registration, type, dep, arr, off, on, out, in], times in Unix seconds, OUT and IN 0 when the aircraft
+    was not seen moving on the ground. Only callsigns of an airline flight (three letters and a number): a private
+    aircraft flying under its registration is left out."""
+    reg = doc.get("r") if isinstance(doc.get("r"), str) else ""
+    typ = doc.get("t") if isinstance(doc.get("t"), str) else ""
+    out = []
+    for leg in _cut(doc):
+        r = _leg([(p[1], p[2], p[3]) for p in leg])
+        if not r:
+            continue
+        dep, arr, _track, i, j = r
+        names: dict[str, int] = {}
+        for p in leg:
+            if p[5]:
+                names[p[5]] = names.get(p[5], 0) + 1
+        cs = max(names, key=names.get) if names else ""
+        if not AIRLINE_CS.match(cs):
+            continue
+        off, on = leg[i][0], leg[j][0]
+        # OFF: the last point on the ground before the climb (or the first point seen); ON: the first one after landing
+        moving_out = [p[0] for p in leg[:i + 1] if p[3] is None and (p[4] or 0) >= TAXI_KT]
+        moving_in = [p[0] for p in leg[j:] if p[3] is None and (p[4] or 0) >= TAXI_KT]
+        out.append([cs, reg.upper(), typ.upper(), dep, arr, int(off), int(on),
+                    int(moving_out[0]) if moving_out else 0, int(moving_in[-1]) if moving_in else 0])
     return out
 
 
@@ -212,6 +255,7 @@ def _end(p: tuple[float, float, float | None]) -> str | None:
 
 
 def _leg(leg):
+    """(dep, arr, simplified track, index of take-off, index of landing) of one leg, or None."""
     if len(leg) < 10:
         return None
     # the ends: the last point on the ground before take-off and the first one after landing, or the lowest seen
@@ -232,7 +276,7 @@ def _leg(leg):
     gc = nm(*pts[0], *pts[-1])
     if gc < MIN_DIST_NM or length(pts) > MAX_STRETCH * gc:
         return None
-    return dep, arr, simplify(pts)
+    return dep, arr, simplify(pts), i, j
 
 
 # ---------------------------------------------------------------- the day and the window

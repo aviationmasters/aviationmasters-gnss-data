@@ -97,6 +97,8 @@ class Grid:
     # typical routes: "DEP-ARR" -> up to routes.KEEP_PER_PAIR simplified tracks, and how many whole flights were seen
     legs: dict[str, list] = field(default_factory=dict)
     flights: dict[str, int] = field(default_factory=dict)
+    # airline flights seen whole, for the Logbook (routes.flights_of)
+    flt: list = field(default_factory=list)
 
     def add_legs(self, legs) -> None:
         for dep, arr, track in legs:
@@ -124,6 +126,7 @@ class Grid:
         self.files += other.files
         for k, v in other.flights.items():
             self.flights[k] = self.flights.get(k, 0) + v
+        self.flt.extend(other.flt)
         for k, v in other.legs.items():
             lst = self.legs.setdefault(k, [])
             lst.extend(v[: max(0, routes.KEEP_PER_PAIR - len(lst))])
@@ -186,6 +189,7 @@ def grid_of(blobs: Iterable[bytes]) -> Grid:
         if routes.AIRPORTS:  # typical routes only when the airports were loaded
             try:
                 g.add_legs(routes.legs_of(doc))
+                g.flt.extend(routes.flights_of(doc))
             except Exception:  # one odd trace never stops the day
                 pass
     return g

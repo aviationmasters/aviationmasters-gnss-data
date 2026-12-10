@@ -165,6 +165,11 @@ def main(argv: list[str] | None = None) -> int:
         with open(os.path.join(a.out, f"routes-{day.isoformat()}.json.gz"), "wb") as f:
             f.write(rblob)
         print(f"[routes] {len(rdoc['pairs']):,} pairs, {sum(g.flights.values()):,} whole flights, {len(rblob) / 1e6:.2f} MB")
+        fdoc = {"v": 1, "day": day.isoformat(), "source": doc["source"], "fields": ["callsign", "registration", "type", "dep", "arr", "off", "on", "out", "in"], "f": sorted(g.flt, key=lambda r: (r[3], r[5]))}
+        fblob = gzip.compress(json.dumps(fdoc, separators=(",", ":")).encode(), 9)
+        with open(os.path.join(a.out, f"flights-{day.isoformat()}.json.gz"), "wb") as f:
+            f.write(fblob)
+        print(f"[flights] {len(g.flt):,} airline flights, {len(fblob) / 1e6:.2f} MB")
 
     summary(doc, os.environ.get("GITHUB_STEP_SUMMARY"))
     print(f"[done] {len(blob) / 1e6:.2f} MB in {time.time() - t0:.0f} s")
