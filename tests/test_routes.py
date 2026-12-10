@@ -108,3 +108,40 @@ def test_day_and_build(tmp_path):
     assert any(abs(la - 44.8) < 0.2 for la in r["p"][0::2])
     assert not (out / "r" / "LFLL.json").exists()  # one flight is not a typical route
     assert "ODbL" in (out / "README.md").read_text()
+
+
+def with_callsign(trace, cs, base_gs=10):
+    out = [list(p) for p in trace]
+    out[1][8] = {"flight": cs + "  "}
+    return out
+
+
+def test_flights_for_the_logbook():
+    t = with_callsign(flight((45.5, -1.0), t0=0.0), "TAP1234")
+    doc = {"r": "CS-TNV", "t": "A320", "timestamp": 1_796_860_800, "trace": t}
+    rows = routes.flights_of(doc)
+    assert len(rows) == 1
+    cs, reg, typ, dep, arr, off, on, out, inn = rows[0]
+    assert (cs, reg, typ, dep, arr) == ("TAP1234", "CS-TNV", "A320", "LPPT", "EDDM")
+    assert off == 1_796_860_800 and on == 1_796_860_800 + t[-1][0]
+    assert out == off and inn == on  # seen moving on the ground at 10 kt
+    # a private aircraft under its registration is left out
+    assert routes.flights_of({**doc, "trace": with_callsign(flight((45.5, -1.0)), "CSDXA")}) == []
+    # first and last seen low in the air, never on the ground: OUT and IN unknown, OFF and ON the ends seen
+    air = with_callsign(flight((45.5, -1.0), ground=False), "TAP1234")
+    rows = routes.flights_of({**doc, "trace": air})
+    assert len(rows) == 1 and rows[0][7] == 0 and rows[0][8] == 0
+
+
+def test_flights_build(tmp_path):
+    from gnss import flights_build
+    d = tmp_path / "daily"
+    d.mkdir()
+    for day in ("2026-12-08", "2026-12-09"):
+        doc = {"v": 1, "day": day, "f": [["TAP1234", "CS-TNV", "A320", "LPPT", "EDDM", 1, 2, 0, 0], ["DLH1789", "D-AINA", "A20N", "EDDM", "LPPT", 3, 4, 0, 0]]}
+        (d / f"flights-{day}.json.gz").write_bytes(gzip.compress(json.dumps(doc).encode()))
+    s = flights_build.build(str(d), str(tmp_path / "site"), window=1)
+    assert s == {"days": 1, "rows": 2}
+    lp = json.loads((tmp_path / "site" / "f" / "2026-12-09" / "LP.json").read_text())
+    assert lp["f"][0][0] == "TAP1234" and not (tmp_path / "site" / "f" / "2026-12-08").exists()
+    assert "ODbL" in (tmp_path / "site" / "README.md").read_text()
