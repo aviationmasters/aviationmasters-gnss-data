@@ -111,8 +111,10 @@ def test_run_end_to_end():
         open(html, "w").write(HTML)
         geo = os.path.join(d, "b.geojson")
         json.dump({"features": [{"properties": {"id": "EYVL"}, "geometry": {"type": "MultiPolygon", "coordinates": [[[[20, 53], [27, 53], [27, 57], [20, 57], [20, 53]]]]}}]}, open(geo, "w"))
+        apt = os.path.join(d, "airports.csv")
+        open(apt, "w").write("type,ident,icao_code,gps_code,latitude_deg,longitude_deg\nlarge_airport,LPPT,LPPT,LPPT,38.78,-9.13\n")
         root = os.path.join(os.path.dirname(__file__), "..")
-        r = subprocess.run([sys.executable, "-m", "gnss.run", "--day", "2026-12-06", "--out", d, "--tar", tar, "--easa-html", html, "--firs-geojson", geo, "--min-aircraft", "10", "--workers", "1"], cwd=root, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-m", "gnss.run", "--day", "2026-12-06", "--out", d, "--tar", tar, "--easa-html", html, "--firs-geojson", geo, "--airports-csv", apt, "--min-aircraft", "10", "--workers", "1"], cwd=root, capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
         doc = json.loads(gzip.decompress(open(os.path.join(d, "gnss-latest.json.gz"), "rb").read()))
         assert doc["day"] == "2026-12-06" and doc["stats"]["counted"] == 71
@@ -121,3 +123,5 @@ def test_run_end_to_end():
         assert doc["easa"]["last7"][0]["icao"] == "LTAA"
         f = json.loads(gzip.decompress(open(os.path.join(d, "firs.json.gz"), "rb").read()))
         assert f["firs"][0][0] == "EYVL"
+        rt = json.loads(gzip.decompress(open(os.path.join(d, "routes-2026-12-06.json.gz"), "rb").read()))
+        assert rt["day"] == "2026-12-06" and rt["pairs"] == {}  # none of these aircraft took off and landed

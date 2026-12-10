@@ -17,6 +17,8 @@ Each release carries gzip-compressed JSON:
 | `gnss-latest.json.gz` | The newest day | release [`latest`](../../releases/tag/latest) |
 | `firs.json.gz` | FIR outlines, simplified | release `latest` |
 | `gnss-YYYY-MM-DD.json.gz` | One day | release `d-YYYY-MM-DD` (last 30 days) |
+| `routes-YYYY-MM-DD.json.gz` | One day's typical track per pair of airports | release `d-YYYY-MM-DD` (last 30 days) |
+| `r/<DEP>.json` | Typical routes of the last 30 days, one file per departure airport | branch [`routes`](../../tree/routes) |
 
 Stable address of the newest day:
 `https://github.com/aviationmasters/aviationmasters-gnss-data/releases/download/latest/gnss-latest.json.gz`
@@ -57,9 +59,29 @@ EASA's weekly list of FIRs affected by jamming or spoofing is copied from the pa
 [GNSS Outages and Alterations](https://www.easa.europa.eu/en/domains/air-operations/global-navigation-satellite-system-outages-and-alterations)
 (data powered by Data4Safety) with its date; that page is the reference.
 
+## Typical routes
+
+The same archive also gives the tracks aircraft actually flew between two airports, used by the Briefing Room in place
+of the great circle:
+
+1. Each aircraft's day is cut into flights at readsb's "new leg" flag, or at a gap of more than 30 minutes when the
+   aircraft was below 10,000 ft on either side (a long gap at cruise level, over an ocean, stays one flight).
+2. A flight counts when both ends are seen low (on the ground, or at or below 4,000 ft) and close to a large or medium
+   airport with an ICAO code ([OurAirports](https://ourairports.com/data/), public domain): 6 NM on the ground, 12 NM
+   in the air. It must climb above 10,000 ft, the airports must be at least 100 NM apart, and the track no longer than
+   1.8 times the great circle.
+3. The track is simplified to about 2 NM. For each pair (direction matters), the day keeps its medoid: the flight
+   closest on average to all the others that day, compared at 32 points spaced evenly along the track.
+4. Every day the branch `routes` is rebuilt from the last 30 days: per pair, the medoid of the daily medoids, each day
+   weighted by its number of flights. A pair needs at least two flights. One file per departure,
+   `r/<DEP>.json`: `{"routes": {"<ARR>": {"n": flights, "d": days, "p": [lat, lon, lat, lon, ...]}}}`.
+
+A typical route is what was flown, not a flight plan or a clearance: routes change with the winds (oceanic tracks every
+day), with airspace closures and with the runway in use.
+
 ## Licences
 
-- **The grids (`gnss-*.json.gz`)** are a database derived from adsb.lol data and are made available under the
+- **The grids (`gnss-*.json.gz`) and the typical routes (`routes-*.json.gz`, branch `routes`)** are a database derived from adsb.lol data and are made available under the
   [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Attribution: "Contains data from
   adsb.lol, available under the ODbL 1.0".
 - **The FIR outlines (`firs.json.gz`)** are simplified from the [VAT-Spy Data Project](https://github.com/vatsimnetwork/vatspy-data-project)

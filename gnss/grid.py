@@ -22,6 +22,8 @@ import tarfile
 from dataclasses import dataclass, field
 from typing import BinaryIO, Iterable, Iterator
 
+from . import routes
+
 try:  # orjson is several times faster on the runner; plain json keeps the tests dependency-free
     import orjson as _json
 
@@ -92,6 +94,17 @@ class Grid:
     aircraft: int = 0
     counted: int = 0
     files: int = 0
+    # typical routes: "DEP-ARR" -> up to routes.KEEP_PER_PAIR simplified tracks, and how many whole flights were seen
+    legs: dict[str, list] = field(default_factory=dict)
+    flights: dict[str, int] = field(default_factory=dict)
+
+    def add_legs(self, legs) -> None:
+        for dep, arr, track in legs:
+            k = f"{dep}-{arr}"
+            self.flights[k] = self.flights.get(k, 0) + 1
+            lst = self.legs.setdefault(k, [])
+            if len(lst) < routes.KEEP_PER_PAIR:
+                lst.append(track)
 
     def add(self, ac: Aircraft) -> None:
         self.aircraft += 1
@@ -109,6 +122,11 @@ class Grid:
         self.aircraft += other.aircraft
         self.counted += other.counted
         self.files += other.files
+        for k, v in other.flights.items():
+            self.flights[k] = self.flights.get(k, 0) + v
+        for k, v in other.legs.items():
+            lst = self.legs.setdefault(k, [])
+            lst.extend(v[: max(0, routes.KEEP_PER_PAIR - len(lst))])
 
     def cells(self, min_aircraft: int = 3) -> list[list[int]]:
         """[row, col, good, bad] for every square with at least `min_aircraft` aircraft."""
@@ -132,13 +150,18 @@ def is_trace(name: str) -> bool:
     return "/traces/" in f"/{name}" and base.startswith("trace_full_") and base.endswith(".json")
 
 
-def parse_member(raw: bytes) -> Aircraft | None:
+def decode(raw: bytes) -> dict | None:
     try:
         data = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
         doc = loads(data)
     except Exception:
         return None
-    return read_trace(doc) if isinstance(doc, dict) else None
+    return doc if isinstance(doc, dict) else None
+
+
+def parse_member(raw: bytes) -> Aircraft | None:
+    doc = decode(raw)
+    return read_trace(doc) if doc is not None else None
 
 
 def trace_blobs(stream: BinaryIO) -> Iterator[bytes]:
@@ -156,9 +179,15 @@ def grid_of(blobs: Iterable[bytes]) -> Grid:
     g = Grid()
     for b in blobs:
         g.files += 1
-        ac = parse_member(b)
-        if ac is not None:
-            g.add(ac)
+        doc = decode(b)
+        if doc is None:
+            continue
+        g.add(read_trace(doc))
+        if routes.AIRPORTS:  # typical routes only when the airports were loaded
+            try:
+                g.add_legs(routes.legs_of(doc))
+            except Exception:  # one odd trace never stops the day
+                pass
     return g
 
 
@@ -170,12 +199,14 @@ def grid_parallel(stream: BinaryIO, workers: int, chunk: int = 400) -> Grid:
     """Read the tar in this process, parse the traces in `workers` processes."""
     if workers <= 1:
         return grid_of(trace_blobs(stream))
+    import multiprocessing
     from concurrent.futures import ProcessPoolExecutor
 
     total = Grid()
     pending = []
     buf: list[bytes] = []
-    with ProcessPoolExecutor(max_workers=workers) as ex:
+    # fork, so the workers inherit the airports loaded for the typical routes
+    with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("fork")) as ex:
         for b in trace_blobs(stream):
             buf.append(b)
             if len(buf) >= chunk:
