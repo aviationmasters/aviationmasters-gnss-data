@@ -5,7 +5,7 @@ The airline flights of the last 30 days, for the Logbook of AviationMasters (202
 
 Reads the daily files (flights-YYYY-MM-DD.json.gz, see routes.flights_of) and writes one small file per day and per
 first two letters of the departure airport: site/f/<YYYY-MM-DD>/<XY>.json, so a logbook draft (date, departure) reads
-a few kilobytes. Each row: [callsign, registration, type, dep, arr, off, on, out, in], times in Unix seconds (UTC),
+a few kilobytes. Each row: [callsign, registration, type, dep, arr, off, on, out, in, hex], times in Unix seconds (UTC),
 OUT and IN 0 when the aircraft was not seen moving on the ground. The day is the UTC day of take-off.
 https://raw.githubusercontent.com/aviationmasters/aviationmasters-gnss-data/flights/f/<day>/<XY>.json
 """
@@ -25,9 +25,9 @@ README = """# Airline flights (generated)
 
 The airline flights seen whole by the adsb.lol network on each of the last {window} days, one file per day and per
 first two letters of the departure airport: `f/<day>/<XY>.json`. Each row is
-`[callsign, registration, type, departure, arrival, off, on, out, in]`; times are Unix seconds (UTC); `out` and `in`
+`[callsign, registration, type, departure, arrival, off, on, out, in, hex]`; times are Unix seconds (UTC); `out` and `in`
 are 0 when the aircraft was not seen moving on the ground, and are estimates otherwise (first and last movement on the
-ground). Only callsigns of an airline flight (three letters and a number) are kept. Built {built}, {first} to {last}.
+ground); `hex` is the aircraft's 24-bit ICAO address (missing in files written before 2026-12-11). Only callsigns of an airline flight (three letters and a number) are kept. Built {built}, {first} to {last}.
 
 For information only: ADS-B coverage has gaps, and these times are not the times of the flight's own records.
 
@@ -57,7 +57,7 @@ def build(folder: str, out: str, window: int = 30) -> dict:
     for d in days:
         groups: dict[str, list] = {}
         for r in d.get("f") or ():
-            if isinstance(r, list) and len(r) == 9:
+            if isinstance(r, list) and len(r) in (9, 10):
                 groups.setdefault(bucket(r[3]), []).append(r)
         base = os.path.join(out, "f", d["day"])
         os.makedirs(base, exist_ok=True)

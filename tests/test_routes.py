@@ -118,10 +118,11 @@ def with_callsign(trace, cs, base_gs=10):
 
 def test_flights_for_the_logbook():
     t = with_callsign(flight((45.5, -1.0), t0=0.0), "TAP1234")
-    doc = {"r": "CS-TNV", "t": "A320", "timestamp": 1_796_860_800, "trace": t}
+    doc = {"icao": "4952CC", "r": "CS-TNV", "t": "A320", "timestamp": 1_796_860_800, "trace": t}
     rows = routes.flights_of(doc)
     assert len(rows) == 1
-    cs, reg, typ, dep, arr, off, on, out, inn = rows[0]
+    cs, reg, typ, dep, arr, off, on, out, inn, hexa = rows[0]
+    assert hexa == "4952cc"
     assert (cs, reg, typ, dep, arr) == ("TAP1234", "CS-TNV", "A320", "LPPT", "EDDM")
     assert off == 1_796_860_800 and on == 1_796_860_800 + t[-1][0]
     assert out == off and inn == on  # seen moving on the ground at 10 kt
