@@ -218,11 +218,13 @@ def legs_of(doc: dict) -> list[tuple[str, str, list[tuple[float, float]]]]:
 
 def flights_of(doc: dict) -> list[list]:
     """The airline flights seen whole in one trace, for the Logbook (2026-12-10):
-    [callsign, registration, type, dep, arr, off, on, out, in], times in Unix seconds, OUT and IN 0 when the aircraft
-    was not seen moving on the ground. Only callsigns of an airline flight (three letters and a number): a private
+    [callsign, registration, type, dep, arr, off, on, out, in, hex], times in Unix seconds, OUT and IN 0 when the aircraft
+    was not seen moving on the ground, hex the 24-bit ICAO address (2026-12-10: the site asks adsb.lol for the trace of
+    a known aircraft by it). Only callsigns of an airline flight (three letters and a number): a private
     aircraft flying under its registration is left out."""
     reg = doc.get("r") if isinstance(doc.get("r"), str) else ""
     typ = doc.get("t") if isinstance(doc.get("t"), str) else ""
+    hexa = doc.get("icao") if isinstance(doc.get("icao"), str) and re.match(r"^[0-9a-fA-F]{6}$", doc.get("icao")) else ""
     out = []
     for leg in _cut(doc):
         r = _leg([(p[1], p[2], p[3]) for p in leg])
@@ -241,7 +243,7 @@ def flights_of(doc: dict) -> list[list]:
         moving_out = [p[0] for p in leg[:i + 1] if p[3] is None and (p[4] or 0) >= TAXI_KT]
         moving_in = [p[0] for p in leg[j:] if p[3] is None and (p[4] or 0) >= TAXI_KT]
         out.append([cs, reg.upper(), typ.upper(), dep, arr, int(off), int(on),
-                    int(moving_out[0]) if moving_out else 0, int(moving_in[-1]) if moving_in else 0])
+                    int(moving_out[0]) if moving_out else 0, int(moving_in[-1]) if moving_in else 0, hexa.lower()])
     return out
 
 
