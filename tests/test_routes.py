@@ -125,7 +125,17 @@ def test_flights_for_the_logbook():
     assert hexa == "4952cc"
     assert (cs, reg, typ, dep, arr) == ("TAP1234", "CS-TNV", "A320", "LPPT", "EDDM")
     assert off == 1_796_860_800 and on == 1_796_860_800 + t[-1][0]
-    assert out == off and inn == on  # seen moving on the ground at 10 kt
+    assert out == off and inn == 0  # seen moving on the ground at 10 kt, never seen stopped: no IN
+    # a push-back at 2 kt, a stop for engine start, then taxi: OUT is the push; landed, taxi in, stop: IN is the stop
+    pushed = [[-300.0, 48.35, 11.78, "ground", 2.2, 0, 2, None, None, "adsb_icao"],
+              [-200.0, 48.35, 11.78, "ground", 0, 0, 0, None, None, "adsb_icao"]] + [list(p) for p in t]
+    pushed[2][6] = 0
+    last = pushed[-1][0]
+    pushed += [[last + 120, 48.35, 11.78, "ground", 8, 0, 0, None, None, "adsb_icao"],
+               [last + 180, 48.35, 11.78, "ground", 0, 0, 0, None, None, "adsb_icao"],
+               [last + 600, 48.35, 11.78, "ground", 0, 0, 0, None, None, "adsb_icao"]]
+    rows = routes.flights_of({**doc, "trace": pushed})
+    assert rows[0][7] == 1_796_860_800 - 300 and rows[0][8] == 1_796_860_800 + last + 180
     # a private aircraft under its registration is left out
     assert routes.flights_of({**doc, "trace": with_callsign(flight((45.5, -1.0)), "CSDXA")}) == []
     # first and last seen low in the air, never on the ground: OUT and IN unknown, OFF and ON the ends seen
