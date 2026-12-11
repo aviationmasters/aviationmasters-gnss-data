@@ -170,7 +170,7 @@ def apart(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> float:
 # ---------------------------------------------------------------- legs
 
 AIRLINE_CS = re.compile(r"^[A-Z]{3}[0-9][0-9A-Z]{0,4}$")
-TAXI_KT = 5          # on the ground at or above this speed: the aircraft moves (OUT / IN are estimated from it)
+MOVING_KT = 1        # on the ground at or above this speed the aircraft moves, the push-back (about 2 kt) included
 
 
 def _cut(doc: dict) -> list[list[tuple]]:
@@ -240,10 +240,15 @@ def flights_of(doc: dict) -> list[list]:
             continue
         off, on = leg[i][0], leg[j][0]
         # OFF: the last point on the ground before the climb (or the first point seen); ON: the first one after landing
-        moving_out = [p[0] for p in leg[:i + 1] if p[3] is None and (p[4] or 0) >= TAXI_KT]
-        moving_in = [p[0] for p in leg[j:] if p[3] is None and (p[4] or 0) >= TAXI_KT]
+        # OUT: the first movement on the ground before take-off, the push-back included (taking the first taxi speed
+        # gave the end of the push and engine start: 16:45 for a 16:40 chocks off, TP555 10/12/2026). IN: the first stop
+        # after the last movement once landed; an aircraft still moving at the end of the trace has none.
+        moving_out = [p[0] for p in leg[:i + 1] if p[3] is None and (p[4] or 0) >= MOVING_KT]
+        tail = leg[j:]
+        last = max((k for k, p in enumerate(tail) if p[3] is None and (p[4] or 0) >= MOVING_KT), default=-1)
+        stop = next((p[0] for p in tail[last + 1:] if p[3] is None and p[4] is not None and p[4] < MOVING_KT), 0) if last >= 0 else 0
         out.append([cs, reg.upper(), typ.upper(), dep, arr, int(off), int(on),
-                    int(moving_out[0]) if moving_out else 0, int(moving_in[-1]) if moving_in else 0, hexa.lower()])
+                    int(moving_out[0]) if moving_out else 0, int(stop), hexa.lower()])
     return out
 
 
