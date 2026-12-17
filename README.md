@@ -1,5 +1,7 @@
 # aviationmasters-gnss-data
 
+[![On GitHub's Eye View](https://img.shields.io/badge/on-GitHub's_Eye_View-39d0ff)](https://johnnythetank.github.io/githubs-eye-view/#layers=easa-gnss-regions)
+
 A daily map of where aircraft reported degraded GNSS (GPS) accuracy, built from open ADS-B data. It feeds the
 "Nav integrity" card of the [AviationMasters](https://aviationmasters.com) Briefing Room, and it is published here,
 openly, as the licence of its source asks.
